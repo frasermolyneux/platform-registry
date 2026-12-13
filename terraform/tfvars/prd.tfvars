@@ -83,6 +83,11 @@ acr_consumers = [
     role          = "AcrPush"
   },
   {
+    workload      = "invite-publisher"
+    identity_name = "spn-invite-production"
+    role          = "AcrPush"
+  },
+  {
     workload      = "ns346663-workload-puller"
     identity_name = "ns346663"
     role          = "AcrPull"
