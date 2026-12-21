@@ -1,5 +1,7 @@
 # AGENTS.md - platform-registry
 
+Follow the shared [delivery workflow](https://github.com/frasermolyneux/.github/blob/main/docs/delivery-workflow.md).
+
 This repository owns the shared Azure Container Registry used for platform Bicep modules and the module sources published to it. Terraform manages registry infrastructure; GitHub Actions and PowerShell publish versioned Bicep modules.
 
 ## Key locations
@@ -37,6 +39,8 @@ Run a state-backed plan only for registry infrastructure changes, using matching
 
 ## Guardrails
 
+- Preserve the [PR event matrix](README.md#pull-request-checks). Keep label triggers in PR Controls, outside the source check suite. A `run-prd-plan` addition must verify the latest non-draft source `bicep-validation` for the exact test merge with job-only `actions: read`, without checkout, OIDC, Dev work or a rebuild in the verifier. Keep the PR Verify run name and the real `terraform-plan-dev` result on source events only.
+- Dev is ephemeral. Check [scheduled teardown and deployment triggers](README.md#registry-lifecycle) before treating absence as drift or requesting an apply.
 - Preserve the boundary between registry infrastructure and module publication.
 - Module versions come from `version.json` and git history; do not add `metadata.json`.
 - Preserve the `platform-workloads` remote-state contract.
