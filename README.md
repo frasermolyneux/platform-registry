@@ -43,6 +43,10 @@ Registry credentials and GitHub PATs are not used.
 
 Only non-draft source runs report the required `terraform-plan-dev` result. It requires successful Bicep validation and the selected Dev operation. Label runs cannot replace a pending source run or satisfy this check. Feature pushes use distinct check names. If current source validation is missing, pending, skipped or unsuccessful, wait for a successful source run for the same merge before requesting a production plan again. A label is not a production apply.
 
+Dev applies and production plans recheck the open, non-draft PR, label, head and test merge after entering the Terraform job. Removing a label starts no work, but invalidates queued requests that still need that label. To retry a label-requested production plan, rerun **all** PR Controls jobs so validation is verified in the same attempt.
+
+PR and feature-push Terraform jobs queue in the shared environment groups without cancelling running work. Deploy and destroy workflows keep their own pending-job policy: a later non-PR request can still displace a pending job. Check its conclusion before retrying.
+
 ## Registry lifecycle
 
 [Destroy Development](.github/workflows/destroy-development.yml) is scheduled nightly at 23:55 UTC and can also be dispatched manually. It targets only the Dev backend and tfvars. Dev may be absent after teardown; a Dev plan alone does not restore it. Use the explicit `deploy-dev` path or [Deploy Dev](.github/workflows/deploy-dev.yml) when a Dev deployment is intended.

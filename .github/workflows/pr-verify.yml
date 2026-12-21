@@ -5,14 +5,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
+    inputs:
+      verified-attempt:
+        type: string
+        description: PR Controls attempt that verified the production plan request.
 
 permissions: {}
 
-# Keep called controls out of the pending source slot and let stateful work finish.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.run_id || 'source' }}
-  cancel-in-progress: false
-
+# Serialize only stateful jobs so an optional plan cannot hold up a new source run.
 jobs:
   bicep-validation:
     permissions:
@@ -89,7 +89,23 @@ jobs:
     concurrency:
       group: ${{ github.repository }}-dev
       queue: max
+    env:
+      REQUIRED_LABEL: deploy-dev
     steps:
+      - &require-current-request
+        name: Confirm the PR still requests this operation on this merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $pr = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pr.state -ne 'open' -or $pr.draft -ne $false -or
+              $pr.head.sha -ne $env:HEAD_SHA -or $pr.merge_commit_sha -ne $env:GITHUB_SHA -or
+              $env:REQUIRED_LABEL -notin $pr.labels.name) {
+            throw "Cannot confirm a current $env:REQUIRED_LABEL request for this PR merge. Check the PR and request again."
+          }
       - uses: frasermolyneux/actions/terraform-plan-and-apply@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan-and-apply/v6.0.0
         with:
           terraform-folder: "terraform"
@@ -146,10 +162,17 @@ jobs:
       group: ${{ github.repository }}-prd
       queue: max
     env:
+      REQUIRED_LABEL: run-prd-plan
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
+      - name: Reject a label retry without current verification
+        if: github.event.action == 'labeled' && inputs.verified-attempt != github.run_attempt
+        run: |
+          echo "::error::Re-run all PR Controls jobs to verify source validation again before planning."
+          exit 1
+      - *require-current-request
       - uses: frasermolyneux/actions/terraform-plan@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan/v6.0.0
         with:
           terraform-folder: "terraform"
