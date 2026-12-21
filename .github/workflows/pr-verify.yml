@@ -62,6 +62,20 @@ jobs:
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
+      - &require-current-request
+        name: Confirm the PR still requests this operation on this merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $pr = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pr.state -ne 'open' -or $pr.draft -ne $false -or
+              $pr.head.sha -ne $env:HEAD_SHA -or $pr.merge_commit_sha -ne $env:GITHUB_SHA -or
+              ($env:REQUIRED_LABEL -and $env:REQUIRED_LABEL -notin $pr.labels.name)) {
+            throw "Cannot confirm this PR request for the current merge. Check the PR and request again."
+          }
       - uses: frasermolyneux/actions/terraform-plan@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan/v6.0.0
         with:
           terraform-folder: "terraform"
@@ -92,20 +106,7 @@ jobs:
     env:
       REQUIRED_LABEL: deploy-dev
     steps:
-      - &require-current-request
-        name: Confirm the PR still requests this operation on this merge
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          $pr = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $pr.state -ne 'open' -or $pr.draft -ne $false -or
-              $pr.head.sha -ne $env:HEAD_SHA -or $pr.merge_commit_sha -ne $env:GITHUB_SHA -or
-              $env:REQUIRED_LABEL -notin $pr.labels.name) {
-            throw "Cannot confirm a current $env:REQUIRED_LABEL request for this PR merge. Check the PR and request again."
-          }
+      - *require-current-request
       - uses: frasermolyneux/actions/terraform-plan-and-apply@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan-and-apply/v6.0.0
         with:
           terraform-folder: "terraform"

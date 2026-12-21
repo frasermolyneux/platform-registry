@@ -43,7 +43,9 @@ Registry credentials and GitHub PATs are not used.
 
 Only non-draft source runs report the required `terraform-plan-dev` result. It requires successful Bicep validation and the selected Dev operation. Label runs cannot replace a pending source run or satisfy this check. Feature pushes use distinct check names. If current source validation is missing, pending, skipped or unsuccessful, wait for a successful source run for the same merge before requesting a production plan again. A label is not a production apply.
 
-Dev applies and production plans recheck the open, non-draft PR, label, head and test merge after entering the Terraform job. Removing a label starts no work, but invalidates queued requests that still need that label. To retry a label-requested production plan, rerun **all** PR Controls jobs so validation is verified in the same attempt.
+After queuing, PR Terraform jobs recheck the open, non-draft PR, head and test merge. Dev applies and production plans also require the corresponding label to be present then. Removing a label starts no work and is not a cancellation mechanism: removing and re-adding it on the same merge can leave multiple eligible requests.
+
+PR Controls verifies the latest source attempt before queuing a production plan. Verification and planning are not atomic: a later source rerun on the same merge does not revoke that verification. To retry a label-requested production plan, rerun **all** PR Controls jobs so validation is verified in the same attempt.
 
 PR and feature-push Terraform jobs queue in the shared environment groups without cancelling running work. Deploy and destroy workflows keep their own pending-job policy: a later non-PR request can still displace a pending job. Check its conclusion before retrying.
 
