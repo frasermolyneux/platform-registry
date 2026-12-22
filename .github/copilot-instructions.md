@@ -19,6 +19,8 @@ Module versions come from NerdBank.GitVersioning and git history. Do not introdu
 
 ## Validation and planning
 
+Preserve the [PR event matrix](../README.md#pull-request-checks) and [registry lifecycle](../README.md#registry-lifecycle). Keep label controls separate from source checks; a plan request is not permission to deploy Dev. Follow the [repository guardrails](../AGENTS.md#guardrails).
+
 Documentation and Copilot configuration changes require `git diff --check` and link review; they do not require Terraform or Bicep builds.
 
 For Terraform changes:

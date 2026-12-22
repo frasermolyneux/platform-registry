@@ -1,20 +1,31 @@
 name: PR Verify
+run-name: "PR Verify #${{ github.event.pull_request.number }} ${{ github.event.action }} ${{ github.sha }}"
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
+    inputs:
+      verified-attempt:
+        type: string
+        description: PR Controls attempt that verified the production plan request.
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
+# Serialize only stateful jobs so an optional plan cannot hold up a new source run.
 jobs:
   bicep-validation:
     permissions:
       contents: read
-    if: github.event.pull_request.draft == false
+    if: |
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false && (
+        (github.workflow_ref == format('{0}/.github/workflows/pr-verify.yml@{1}', github.repository, github.ref) &&
+         contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action)) ||
+        (github.workflow_ref == format('{0}/.github/workflows/pr-controls.yml@{1}', github.repository, github.ref) &&
+         github.event.action == 'labeled' && github.event.label.name == 'deploy-dev' &&
+         github.event.pull_request.user.login != 'dependabot[bot]' &&
+         contains(github.event.pull_request.labels.*.name, 'deploy-dev'))
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -31,26 +42,40 @@ jobs:
             bicep build "$module"
           done
 
-  terraform-plan-dev:
+  terraform-preview-dev:
     permissions:
       contents: read
       id-token: write
       pull-requests: write
-    # Runs on every non-deploy-dev PR event (including labeled/unlabeled) so this
-    # required status check always reports a conclusion. Restricting it to
-    # opened/synchronize/reopened left it "skipped" on Dependabot label events,
-    # which the branch ruleset treats as unsatisfied and blocks the PR.
-    if: github.event.pull_request.draft == false && (!contains(github.event.pull_request.labels.*.name, 'deploy-dev') || github.event.pull_request.user.login == 'dependabot[bot]')
+    if: |
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+      (!contains(github.event.pull_request.labels.*.name, 'deploy-dev') || github.event.pull_request.user.login == 'dependabot[bot]')
     needs: bicep-validation
     environment: Development
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.repository }}-dev
+      queue: max
     env:
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
+      - &require-current-request
+        name: Confirm the PR still requests this operation on this merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $pr = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pr.state -ne 'open' -or $pr.draft -ne $false -or
+              $pr.head.sha -ne $env:HEAD_SHA -or $pr.merge_commit_sha -ne $env:GITHUB_SHA -or
+              ($env:REQUIRED_LABEL -and $env:REQUIRED_LABEL -notin $pr.labels.name)) {
+            throw "Cannot confirm this PR request for the current merge. Check the PR and request again."
+          }
       - uses: frasermolyneux/actions/terraform-plan@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan/v6.0.0
         with:
           terraform-folder: "terraform"
@@ -65,13 +90,23 @@ jobs:
       contents: read
       id-token: write
       pull-requests: write
-    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'deploy-dev') && (contains(fromJson('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || (github.event.action == 'labeled' && github.event.label.name == 'deploy-dev'))
+    if: |
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      contains(github.event.pull_request.labels.*.name, 'deploy-dev') && (
+        contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) ||
+        (github.event.action == 'labeled' && github.event.label.name == 'deploy-dev')
+      )
     needs: bicep-validation
     environment: Development
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.repository }}-dev
+      queue: max
+    env:
+      REQUIRED_LABEL: deploy-dev
     steps:
+      - *require-current-request
       - uses: frasermolyneux/actions/terraform-plan-and-apply@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan-and-apply/v6.0.0
         with:
           terraform-folder: "terraform"
@@ -81,22 +116,64 @@ jobs:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+  # Only source runs report the required context, including when Dev was applied.
+  terraform-plan-dev:
+    permissions: {}
+    needs: [bicep-validation, terraform-preview-dev, terraform-plan-and-apply-dev]
+    if: |
+      always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+      github.workflow_ref == format('{0}/.github/workflows/pr-verify.yml@{1}', github.repository, github.ref) &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require validation and the selected Dev operation
+        env:
+          APPLY: ${{ github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'deploy-dev') }}
+          VALIDATION: ${{ needs.bicep-validation.result }}
+          PREVIEW: ${{ needs.terraform-preview-dev.result }}
+          DEPLOY: ${{ needs.terraform-plan-and-apply-dev.result }}
+        run: |
+          echo "Bicep: $VALIDATION; Dev preview: $PREVIEW; Dev plan and apply: $DEPLOY"
+          test "$VALIDATION" = success
+          if [[ "$APPLY" == true ]]; then
+            test "$PREVIEW/$DEPLOY" = skipped/success
+          else
+            test "$PREVIEW/$DEPLOY" = success/skipped
+          fi
+
   terraform-plan-prd:
     permissions:
       contents: read
       id-token: write
       pull-requests: write
-    if: github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'run-prd-plan') && (contains(fromJson('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || (github.event.action == 'labeled' && github.event.label.name == 'run-prd-plan'))
+    # Only PR Controls can call the label path, after verifying this test merge.
+    if: |
+      !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+      contains(github.event.pull_request.labels.*.name, 'run-prd-plan') && (
+        (contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+         needs.bicep-validation.result == 'success') ||
+        (github.workflow_ref == format('{0}/.github/workflows/pr-controls.yml@{1}', github.repository, github.ref) &&
+         github.event.action == 'labeled' && github.event.label.name == 'run-prd-plan' &&
+         needs.bicep-validation.result == 'skipped')
+      )
     needs: bicep-validation
     environment: Production
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.repository }}-prd
+      queue: max
     env:
+      REQUIRED_LABEL: run-prd-plan
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
+      - name: Reject a label retry without current verification
+        if: github.event.action == 'labeled' && inputs.verified-attempt != github.run_attempt
+        run: |
+          echo "::error::Re-run all PR Controls jobs to verify source validation again before planning."
+          exit 1
+      - *require-current-request
       - uses: frasermolyneux/actions/terraform-plan@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan/v6.0.0
         with:
           terraform-folder: "terraform"

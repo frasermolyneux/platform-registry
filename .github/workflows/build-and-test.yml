@@ -14,6 +14,7 @@ permissions: {}
 
 jobs:
   bicep-validation:
+    name: push-bicep-validation
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -33,6 +34,7 @@ jobs:
           done
 
   terraform-plan-dev:
+    name: push-terraform-plan-dev
     permissions:
       contents: read
       id-token: write
@@ -41,6 +43,7 @@ jobs:
     environment: Development
     concurrency:
       group: ${{ github.repository }}-dev
+      queue: max
     steps:
       - uses: frasermolyneux/actions/terraform-plan@977ddbedf7f5c6e2fae98ff1d6ec6a9c7669d778 # terraform-plan/v6.0.0
         with:
