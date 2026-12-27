@@ -29,13 +29,13 @@ jobs:
       modules: ${{ steps.changes.outputs.modules }}
     steps:
       - id: changes
-        uses: frasermolyneux/actions/detect-changes@f335f9f14d0062304978193d016f4a43a2e797f4 # detect-changes/v3.0.0
+        uses: frasermolyneux/actions/detect-changes@f7720b1effb4faf1a242e9fb0a6e05914ab66407 # detect-changes/v3.1.0
         with:
           filters: |
             terraform:terraform/**
             modules:modules/**
       - id: dev-changes
-        uses: frasermolyneux/actions/detect-changes@f335f9f14d0062304978193d016f4a43a2e797f4 # detect-changes/v3.0.0
+        uses: frasermolyneux/actions/detect-changes@f7720b1effb4faf1a242e9fb0a6e05914ab66407 # detect-changes/v3.1.0
         with:
           perform-checkout: "false"
           filters: |
@@ -120,7 +120,7 @@ jobs:
           echo "PATH=$PATH:$HOME/.dotnet/tools" >> $GITHUB_ENV
 
       - name: Az CLI Login
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
